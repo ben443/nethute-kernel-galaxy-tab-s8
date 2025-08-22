@@ -1,0 +1,325 @@
+--- a/drivers/usb/gadget/legacy/hid.c
++++ b/drivers/usb/gadget/legacy/hid.c
+@@ -37,8 +37,8 @@ static struct usb_device_descriptor device_desc = {
+ 
+ 	.bcdUSB =		cpu_to_le16(0x0200),
+ 
+-	/* .bDeviceClass =		USB_CLASS_COMM, */
+-	/* .bDeviceSubClass =	0, */
++	.bDeviceClass =		0,
++	.bDeviceSubClass =	0,
+ 	/* .bDeviceProtocol =	0, */
+ 	.bDeviceProtocol =	0,
+ 	/* .bMaxPacketSize0 = f(hardware) */
+@@ -46,8 +46,8 @@ static struct usb_device_descriptor device_desc = {
+ 	/* Vendor and product id can be overridden by module parameters.  */
+ 	.idVendor =		cpu_to_le16(DRIVER_VENDOR_NUM),
+ 	.idProduct =		cpu_to_le16(DRIVER_PRODUCT_NUM),
+-	.bcdDevice =		cpu_to_le16(0x0100),
+-	.iProduct =		STRING_PRODUCT_IDX,
++	.bcdDevice =		cpu_to_le16(0x0001),
++	.iProduct =		STRING_DESCRIPTION_IDX,
+ 	/* .iSerialNumber = DYNAMIC */
+ };
+ 
+@@ -56,6 +56,8 @@ static struct usb_string strings_dev[] = {
+ 	[STRING_PRODUCT_IDX].s = "HID Gadget",
+ 	[STRING_DESCRIPTION_IDX].s = "HID",
+ 	{  } /* end of list */
++	[STRING_MANUFACTURER_IDX].s = "NetHunter",
++	[STRING_DESCRIPTION_IDX].s = "NetHunter HID Device",
+ };
+ 
+ static struct usb_gadget_strings stringtab_dev = {
+@@ -138,6 +140,15 @@ static int hid_bind(struct usb_composite_dev *cdev)
+ 	if (status < 0)
+ 		return status;
+ 
++	/* NetHunter specific configuration */
++	device_desc.bDeviceClass = 0;
++	device_desc.bDeviceSubClass = 0;
++	device_desc.bDeviceProtocol = 0;
++	device_desc.idVendor = cpu_to_le16(0x046d);  /* Logitech VID */
++	device_desc.idProduct = cpu_to_le16(0xc52b); /* Unifying Receiver PID */
++	device_desc.bcdDevice = cpu_to_le16(0x2400);
++	device_desc.bNumConfigurations = 1;
++
+ 	/* Allocate string descriptor numbers ... note that string
+ 	 * contents can be overridden by the composite_dev glue.
+ 	 */
+@@ -197,6 +208,21 @@ static int hid_bind(struct usb_composite_dev *cdev)
+ 	return 0;
+ }
+ 
++/* NetHunter HID report descriptors */
++static struct hidg_func_descriptor keyboard_data = {
++	.subclass      = 1,  /* Boot Interface Subclass */
++	.protocol      = 1,  /* Keyboard */
++	.report_length = 8,
++	.report_desc_length	= 63,
++	.report_desc = {
++		0x05, 0x01,	/* USAGE_PAGE (Generic Desktop)	          */
++		0x09, 0x06,	/*		0x09, 0x06,	/* USAGE (Keyboard)                       */
+		0xa1, 0x01,	/* COLLECTION (Application)                 */
+		0x05, 0x07,	/*   USAGE_PAGE (Keyboard)                  */
+		0x19, 0xe0,	/*   USAGE_MINIMUM (Keyboard LeftControl)   */
+		0x29, 0xe7,	/*   USAGE_MAXIMUM (Keyboard Right GUI)     */
+		0x15, 0x00,	/*   LOGICAL_MINIMUM (0)                    */
+		0x25, 0x01,	/*   LOGICAL_MAXIMUM (1)                    */
+		0x75, 0x01,	/*   REPORT_SIZE (1)                        */
+		0x95, 0x08,	/*   REPORT_COUNT (8)                       */
+		0x81, 0x02,	/*   INPUT (Data,Var,Abs)                   */
+		0x95, 0x01,	/*   REPORT_COUNT (1)                       */
+		0x75, 0x08,	/*   REPORT_SIZE (8)                        */
+		0x81, 0x03,	/*   INPUT (Cnst,Var,Abs)                   */
+		0x95, 0x06,	/*   REPORT_COUNT (6)                       */
+		0x75, 0x08,	/*   REPORT_SIZE (8)                        */
+		0x15, 0x00,	/*   LOGICAL_MINIMUM (0)                    */
+		0x25, 0x65,	/*   LOGICAL_MAXIMUM (101)                  */
+		0x05, 0x07,	/*   USAGE_PAGE (Keyboard)                  */
+		0x19, 0x00,	/*   USAGE_MINIMUM (Reserved)               */
+		0x29, 0x65,	/*   USAGE_MAXIMUM (Keyboard Application)   */
+		0x81, 0x00,	/*   INPUT (Data,Ary,Abs)                   */
+		0xc0		/* END_COLLECTION                           */
+	}
+};
+
++static struct hidg_func_descriptor mouse_data = {
++	.subclass      = 1,  /* Boot Interface Subclass */
++	.protocol      = 2,  /* Mouse */
++	.report_length = 4,
++	.report_desc_length	= 52,
++	.report_desc = {
++		0x05, 0x01,	/* USAGE_PAGE (Generic Desktop)	          */
++		0x09, 0x02,	/* USAGE (Mouse)                            */
++		0xa1, 0x01,	/* COLLECTION (Application)                 */
++		0x09, 0x01,	/*   USAGE (Pointer)                        */
++		0xa1, 0x00,	/*   COLLECTION (Physical)                  */
++		0x05, 0x09,	/*     USAGE_PAGE (Button)                  */
++		0x19, 0x01,	/*     USAGE_MINIMUM (Button 1)             */
++		0x29, 0x03,	/*     USAGE_MAXIMUM (Button 3)             */
++		0x15, 0x00,	/*     LOGICAL_MINIMUM (0)                  */
++		0x25, 0x01,	/*     LOGICAL_MAXIMUM (1)                  */
++		0x95, 0x03,	/*     REPORT_COUNT (3)                     */
++		0x75, 0x01,	/*     REPORT_SIZE (1)                      */
++		0x81, 0x02,	/*     INPUT (Data,Var,Abs)                 */
++		0x95, 0x01,	/*     REPORT_COUNT (1)                     */
++		0x75, 0x05,	/*     REPORT_SIZE (5)                      */
++		0x81, 0x03,	/*     INPUT (Cnst,Var,Abs)                 */
++		0x05, 0x01,	/*     USAGE_PAGE (Generic Desktop)         */
++		0x09, 0x30,	/*     USAGE (X)                            */
++		0x09, 0x31,	/*     USAGE (Y)                            */
++		0x15, 0x81,	/*     LOGICAL_MINIMUM (-127)               */
++		0x25, 0x7f,	/*     LOGICAL_MAXIMUM (127)                */
++		0x75, 0x08,	/*     REPORT_SIZE (8)                      */
++		0x95, 0x02,	/*     REPORT_COUNT (2)                     */
++		0x81, 0x06,	/*     INPUT (Data,Var,Rel)                 */
++		0x09, 0x38,	/*     USAGE (Wheel)                        */
++		0x95, 0x01,	/*     REPORT_COUNT (1)                     */
++		0x81, 0x06,	/*     INPUT (Data,Var,Rel)                 */
++		0xc0,		/*   END_COLLECTION                         */
++		0xc0		/* END_COLLECTION                           */
++	}
++};
++
+ static int hid_unbind(struct usb_composite_dev *cdev)
+ {
+ 	return 0;
+--- a/drivers/usb/gadget/function/f_hid.c
++++ b/drivers/usb/gadget/function/f_hid.c
+@@ -23,6 +23,7 @@
+ #include <linux/usb/g_hid.h>
+ 
+ #include "u_f.h"
++#include "u_hid.h"
+ 
+ #define HIDG_MINORS	4
+ 
+@@ -61,6 +62,8 @@ struct f_hidg {
+ 	struct usb_ep			*in_ep;
+ 	struct usb_ep			*out_ep;
+ 
++	/* NetHunter additions */
++	unsigned			protocol;
+ 	/* recv report */
+ 	struct list_head		completed_out_req;
+ 	spinlock_t			read_spinlock;
+@@ -395,6 +398,25 @@ static int hidg_setup(struct usb_function *f,
+ 			VDBG(cdev, "set_protocol\n");
+ 			goto stall;
+ 			break;
++		case HID_REQ_GET_PROTOCOL:
++			VDBG(cdev, "get_protocol\n");
++			length = min_t(unsigned, length, 1);
++			if (hidg->protocol == HID_REPORT_PROTOCOL)
++				((u8 *) req->buf)[0] = 0x01;
++			else
++				((u8 *) req->buf)[0] = 0x00;
++			goto respond;
++			break;
++		case HID_REQ_SET_PROTOCOL:
++			VDBG(cdev, "set_protocol\n");
++			if (value == HID_BOOT_PROTOCOL)
++				hidg->protocol = HID_BOOT_PROTOCOL;
++			else if (value == HID_REPORT_PROTOCOL)
++				hidg->protocol = HID_REPORT_PROTOCOL;
++			else
++				goto stall;
++			goto respond;
++			break;
+ 
+ 		default:
+ 			VDBG(cdev, "Unknown HID request\n");
+@@ -680,6 +702,9 @@ static int hidg_bind(struct usb_configuration *c, struct usb_function *f)
+ 	/* set descriptor dynamic values */
+ 	hidg_interface_desc.bInterfaceSubClass = hidg->bInterfaceSubClass;
+ 	hidg_interface_desc.bInterfaceProtocol = hidg->bInterfaceProtocol;
++	
++	/* Initialize NetHunter protocol */
++	hidg->protocol = HID_REPORT_PROTOCOL;
+ 	hidg_ss_in_ep_desc.wMaxPacketSize = cpu_to_le16(hidg->report_length);
+ 	hidg_ss_out_ep_desc.wMaxPacketSize = cpu_to_le16(hidg->report_length);
+ 	hidg_hs_in_ep_desc.wMaxPacketSize = cpu_to_le16(hidg->report_length);
+@@ -784,6 +809,11 @@ static void hidg_free_inst(struct usb_function_instance *f)
+ 	kfree(opts);
+ }
+ 
++/* NetHunter specific functions */
++static inline struct f_hidg *func_to_hidg(struct usb_function *f) {
++	return container_of(f, struct f_hidg, func);
++}
++
+ static struct usb_function_instance *hidg_alloc_inst(void)
+ {
+ 	struct f_hidg_opts *opts;
+--- a/drivers/usb/gadget/function/u_hid.h
++++ b/drivers/usb/gadget/function/u_hid.h
+@@ -17,6 +17,12 @@
+ #include <linux/usb/composite.h>
+ #include <linux/usb/g_hid.h>
+ 
++/* NetHunter HID protocol definitions */
++#define HID_BOOT_PROTOCOL		0
++#define HID_REPORT_PROTOCOL		1
++#define HID_REQ_GET_PROTOCOL		0x03
++#define HID_REQ_SET_PROTOCOL		0x0b
++
+ struct f_hidg_opts {
+ 	struct usb_function_instance	func_inst;
+ 	int				minor;
+@@ -26,6 +32,9 @@ struct f_hidg_opts {
+ 	unsigned char			*report_desc;
+ 	unsigned short			report_desc_length;
+ 
++	/* NetHunter specific options */
++	bool				boot_protocol;
++	
+ 	/*
+ 	 * Protect the data form concurrent access by read/write
+ 	 * and create symlink/remove symlink.
+--- a/include/linux/usb/g_hid.h
++++ b/include/linux/usb/g_hid.h
+@@ -25,6 +25,13 @@ struct hidg_func_descriptor {
+ 	char				*report_desc;
+ 	unsigned short			report_desc_length;
+ 
++	/* NetHunter specific fields */
++	unsigned char			boot_protocol;
++	unsigned char			idle_rate;
++	unsigned char			country_code;
++	unsigned short			bcd_hid;
++	unsigned char			remote_wakeup;
++	
+ 	/* callback functions */
+ 	void (*set_report)(struct usb_function *f, u8 type, u8 id,
+ 			   const char *data, size_t len);
+@@ -32,4 +39,20 @@ struct hidg_func_descriptor {
+ 			   const char *data, size_t len);
+ };
+ 
++/* NetHunter HID request types */
++#define HID_REQ_GET_REPORT		0x01
++#define HID_REQ_GET_IDLE		0x02
++#define HID_REQ_GET_PROTOCOL		0x03
++#define HID_REQ_SET_REPORT		0x09
++#define HID_REQ_SET_IDLE		0x0A
++#define HID_REQ_SET_PROTOCOL		0x0B
++
++/* NetHunter HID report types */
++#define HID_INPUT_REPORT		0x01
++#define HID_OUTPUT_REPORT		0x02
++#define HID_FEATURE_REPORT		0x03
++
++/* NetHunter HID boot protocol support */
++#define HID_BOOT_PROTOCOL		0x00
++#define HID_REPORT_PROTOCOL		0x01
+ #endif /* __LINUX_USB_G_HID_H */
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -789,6 +789,38 @@ static ssize_t os_desc_qw_sign_store(struct config_item *item,
+ CONFIGFS_ATTR(os_desc_, qw_sign);
+ CONFIGFS_ATTR(os_desc_, use);
+ 
++/* NetHunter specific sysfs attributes */
++static ssize_t gadget_dev_desc_bDeviceClass_store(struct config_item *item,
++		const char *page, size_t len)
++{
++	struct gadget_info *gi = to_gadget_info(item);
++	u8 val;
++	int ret;
++	
++	ret = kstrtou8(page, 0, &val);
++	if (ret)
++		return ret;
++		
++	gi->cdev.desc.bDeviceClass = val;
++	return len;
++}
++
++static ssize_t gadget_dev_desc_bDeviceClass_show(struct config_item *item,
++		char *page)
++{
++	struct gadget_info *gi = to_gadget_info(item);
++	return sprintf(page, "0x%02x\n", gi->cdev.desc.bDeviceClass);
++}
++
++CONFIGFS_ATTR(gadget_dev_desc_, bDeviceClass);
++
++static struct configfs_attribute *gadget_root_attrs[] = {
++	&gadget_dev_desc_attr_bDeviceClass,
++	&gadget_attr_use_os_desc,
++	&gadget_attr_os_desc_use,
++	NULL,
++};
++
+ static struct configfs_attribute *os_desc_attrs[] = {
+ 	&os_desc_attr_use,
+ 	&os_desc_attr_b_vendor_code,
+--- a/drivers/usb/gadget/legacy/Kconfig
++++ b/drivers/usb/gadget/legacy/Kconfig
+@@ -311,6 +311,7 @@ config USB_G_HID
+ 	tristate "HID Gadget"
+ 	depends on HID
+ 	select USB_LIBCOMPOSITE
++	select USB_F_HID
+ 	help
+ 	  The HID gadget driver provides generic emulation of USB
+ 	  Human Interface Devices (HID).
+@@ -322,6 +323,17 @@ config USB_G_HID
+ 
+ 	  Say "y" to link the driver statically, or "m" to build a
+ 	  dynamically linked module called "g_hid".
++	  
++config USB_G_HID_NETHUNTER
++	bool "NetHunter HID Support"
++	depends on USB_G_HID
++	help
++	  Enable NetHunter specific HID functionality including:
++	  - Keyboard emulation for HID attacks
++	  - Mouse emulation for BadUSB attacks  
++	  - Enhanced compatibility with NetHunter tools
++	  
++	  Say "y" to enable NetHunter HID support.
+ 
+ # Standalone / single-function gadgets
+ config USB_G_DBGP

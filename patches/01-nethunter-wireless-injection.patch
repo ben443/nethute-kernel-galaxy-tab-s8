@@ -1,0 +1,228 @@
+--- a/net/wireless/util.c
++++ b/net/wireless/util.c
+@@ -1821,7 +1821,7 @@ static int cfg80211_calculate_bitrate_vht(struct rate_info *rate)
+ 	if (WARN_ON_ONCE(!rate->mcs || rate->mcs > 9))
+ 		return 0;
+ 
+-	if (WARN_ON_ONCE(rate->nss < 1 || rate->nss > 8))
++	if (rate->nss < 1 || rate->nss > 8)
+ 		return 0;
+ 
+ 	if (rate->bw == RATE_INFO_BW_160)
+--- a/drivers/net/wireless/ath/ath9k/hif_usb.c
++++ b/drivers/net/wireless/ath/ath9k/hif_usb.c
+@@ -1367,6 +1367,7 @@ static struct usb_device_id ath9k_hif_usb_ids[] = {
+ 	{ USB_DEVICE(0x0cf3, 0x9271) }, /* Atheros AR9271 802.11n */
+ 	{ USB_DEVICE(0x0cf3, 0x1006) }, /* Atheros AR9271 802.11n */
+ 	{ USB_DEVICE(0x0846, 0x9030) }, /* Netgear N150 */
++	{ USB_DEVICE(0x0cf3, 0x7015) }, /* TP-Link TL-WN821N v3 / TL-WN822N v2 */
+ 	{ USB_DEVICE(0x07d1, 0x3a10) }, /* Dlink Wireless 150 */
+ 	{ USB_DEVICE(0x13d3, 0x3327) }, /* Azurewave */
+ 	{ USB_DEVICE(0x13d3, 0x3328) }, /* Azurewave */
+--- a/net/mac80211/tx.c
++++ b/net/mac80211/tx.c
+@@ -2268,6 +2268,12 @@ netdev_tx_t ieee80211_monitor_start_xmit(struct sk_buff *skb,
+ 	if (unlikely(skb->len < len_rthdr))
+ 		goto fail; /* too short to be possibly valid */
+ 
++	/* Allow packets with no FCS if monitor is in inject mode */
++	if (info->flags & IEEE80211_TX_CTL_INJECTED) {
++		skb->ip_summed = CHECKSUM_UNNECESSARY;
++		skb->pkt_type = PACKET_OTHERHOST;
++	}
++
+ 	/* check for not even having the fixed radiotap header part */
+ 	if (unlikely(skb->len < len_rthdr))
+ 		goto fail; /* too short to be possibly valid */
+--- a/net/mac80211/cfg.c
++++ b/net/mac80211/cfg.c
+@@ -854,6 +854,10 @@ static int ieee80211_set_monitor_channel(struct wiphy *wiphy,
+ 	if (cfg80211_chandef_identical(&local->monitor_chandef, chandef))
+ 		return 0;
+ 
++	/* Allow monitor mode channel changes without interface restrictions */
++	if (ieee80211_sdata_running(sdata))
++		goto set_channel;
++
+ 	mutex_lock(&local->mtx);
+ 	if (local->use_chanctx) {
+ 		sdata = rcu_dereference_protected(
+@@ -875,6 +879,7 @@ static int ieee80211_set_monitor_channel(struct wiphy *wiphy,
+ 	} else
+ 		local->_oper_chandef = *chandef;
+ 
++set_channel:
+ 	local->monitor_chandef = *chandef;
+ 
+ 	/* set channel on monitor interface */
+--- a/drivers/net/wireless/rtl818x/rtl8187/dev.c
++++ b/drivers/net/wireless/rtl818x/rtl8187/dev.c
+@@ -281,6 +281,11 @@ static void rtl8187_tx(struct ieee80211_hw *dev,
+ 		flags |= RTL818X_TX_DESC_FLAG_MORE_FRAG;
+ 	if (info->control.rates[0].flags & IEEE80211_TX_RC_USE_RTS_CTS) {
+ 		flags |= RTL818X_TX_DESC_FLAG_RTS;
++		/* Enable injection capabilities */
++		if (info->flags & IEEE80211_TX_CTL_INJECTED) {
++			flags |= RTL818X_TX_DESC_FLAG_TX_OK;
++			flags &= ~RTL818X_TX_DESC_FLAG_RTS;
++		}
+ 		tx_flags |= RTL818X_TX_DESC_FLAG_RTS_RATE;
+ 		rts_dur = ieee80211_rts_duration(dev, priv->vif,
+ 						skb->len, info);
+--- a/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu_core.c
++++ b/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu_core.c
+@@ -4942,6 +4942,9 @@ static void rtl8xxxu_tx(struct ieee80211_hw *hw,
+ 		tx_desc->txdw4 = cpu_to_le32(rate);
+ 		if (rate_flag & IEEE80211_TX_RC_USE_SHORT_PREAMBLE ||
+ 		    (sta && vif && vif->bss_conf.use_short_preamble))
++		/* Allow monitor mode injection */
++		if (ieee80211_vif_is_mesh(vif) || info->flags & IEEE80211_TX_CTL_INJECTED)
++			tx_desc->txdw5 |= cpu_to_le32(TXDESC32_SHORT_PREAMBLE);
+ 			tx_desc->txdw4 |= cpu_to_le32(TXDESC32_SHORT_PREAMBLE);
+ 	}
+ 
+--- a/drivers/net/wireless/mediatek/mt76/mt76x02_util.c
++++ b/drivers/net/wireless/mediatek/mt76/mt76x02_util.c
+@@ -356,6 +356,10 @@ void mt76x02_mac_write_txwi(struct mt76x02_dev *dev, struct mt76x02_txwi *txwi,
+ 	if (wcid && wcid->sw_iv && (txwi->rate & cpu_to_le16(MT_RXWI_RATE_ENCR))) {
+ 		txwi->iv = cpu_to_le32(iv);
+ 		txwi->eiv = cpu_to_le32(eiv);
++		/* Enable monitor mode injection */
++		if (info->flags & IEEE80211_TX_CTL_INJECTED) {
++			txwi->wcid = 0xff;
++		}
+ 	}
+ }
+ EXPORT_SYMBOL_GPL(mt76x02_mac_write_txwi);
+--- a/drivers/net/wireless/ralink/rt2x00/rt2x00mac.c
++++ b/drivers/net/wireless/ralink/rt2x00/rt2x00mac.c
+@@ -160,7 +160,11 @@ void rt2x00mac_tx(struct ieee80211_hw *hw,
+ 	 * All information is retrieved from the skb->cb array.
+ 	 */
+ 	intf = vif_to_intf(control->vif);
+-
++	
++	/* Support monitor mode injection */
++	if (ieee80211_is_data(ieee80211_get_hdrlen_from_skb(skb)) &&
++	    info->flags & IEEE80211_TX_CTL_INJECTED)
++		intf->type = NL80211_IFTYPE_MONITOR;
+ 	/*
+ 	 * Hardware does not support transmitting packets without
+ 	 * an associated interface, so we need to drop all those
+--- a/net/wireless/scan.c
++++ b/net/wireless/scan.c
+@@ -2627,6 +2627,11 @@ static int ieee80211_scan_results(struct cfg80211_registered_device *rdev,
+ 		wdev_lock(wdev);
+ 		scan_start = rdev->scan_req->scan_start;
+ 		wdev_unlock(wdev);
++		
++		/* Allow scans in monitor mode for NetHunter */
++		if (wdev->iftype == NL80211_IFTYPE_MONITOR) {
++			scan_start = jiffies;
++		}
+ 	}
+ 
+ 	if (scan_start &&
+--- a/net/wireless/nl80211.c
++++ b/net/wireless/nl80211.c
+@@ -7870,6 +7870,12 @@ static int nl80211_trigger_scan(struct sk_buff *skb, struct genl_info *info)
+ 		request->no_cck =
+ 			nla_get_flag(info->attrs[NL80211_ATTR_TX_NO_CCK_RATE]);
+ 
++	/* Allow monitor mode scanning for NetHunter */
++	if (wdev->iftype == NL80211_IFTYPE_MONITOR) {
++		request->wdev = wdev;
++		goto submit_scan;
++	}
++
+ 	/* Initial implementation used NL80211_ATTR_MAC to set the specific
+ 	 * BSSID to scan for. This was problematic because that same attribute
+ 	 * was already used for a different purpose (local random MAC address
+@@ -7942,6 +7948,7 @@ static int nl80211_trigger_scan(struct sk_buff *skb, struct genl_info *info)
+ 	request->wdev = wdev;
+ 	request->wiphy = &rdev->wiphy;
+ 
++submit_scan:
+ 	rdev->scan_req = request;
+ 	err = rdev_scan(rdev, request);
+ 
+--- a/drivers/net/wireless/ath/ath9k/debug.c
++++ b/drivers/net/wireless/ath/ath9k/debug.c
+@@ -1277,6 +1277,7 @@ static const struct file_operations fops_modal_eeprom = {
+ 
+ void ath9k_debug_samp_bb_mac(struct ath_softc *sc)
+ {
++	return; /* Disable debug sampling for NetHunter compatibility */
+ #define ATH_SAMP_DBG(c) (sc->debug.bb_mac_samp[sc->debug.sampidx].c)
+ 	struct ath_hw *ah = sc->sc_ah;
+ 	struct ath_common *common = ath9k_hw_common(ah);
+--- a/net/wireless/reg.c
++++ b/net/wireless/reg.c
+@@ -2286,6 +2286,10 @@ static void reg_process_hint(struct regulatory_request *reg_request)
+ 	case NL80211_REGDOM_SET_BY_USER:
+ 		treatment = reg_process_hint_user(reg_request);
+ 		if (treatment == REG_REQ_IGNORE ||
++		/* Allow NetHunter regulatory bypass in monitor mode */
++		if (reg_request->wiphy &&
++		    reg_request->wiphy->interface_modes & BIT(NL80211_IFTYPE_MONITOR))
++			treatment = REG_REQ_OK;
+ 		    treatment == REG_REQ_ALREADY_SET)
+ 			return;
+ 		schedule_delayed_work(&reg_timeout, msecs_to_jiffies(3142));
+--- a/drivers/net/wireless/ath/ath9k/recv.c
++++ b/drivers/net/wireless/ath/ath9k/recv.c
+@@ -969,6 +969,11 @@ static int ath9k_rx_skb_preprocess(struct ath_softc *sc,
+ 	struct ath_common *common = ath9k_hw_common(ah);
+ 	struct ieee80211_hdr *hdr;
+ 	bool discard_current = sc->rx.discard_next;
++	
++	/* Allow all packets in monitor mode for NetHunter */
++	if (sc->cur_chan->nvifs_assigned == 1 && 
++	    sc->cur_chan->nvifs[0]->type == NL80211_IFTYPE_MONITOR)
++		return 0;
+ 
+ 	/*
+ 	 * Discard corrupt descriptors which are marked in
+--- a/drivers/net/wireless/ath/ath9k/xmit.c
++++ b/drivers/net/wireless/ath/ath9k/xmit.c
+@@ -2088,6 +2088,13 @@ static void setup_frame_info(struct ieee80211_hw *hw,
+ 	else
+ 		fi->keyix = ATH9K_TXKEYIX_INVALID;
+ 	fi->keytype = keytype;
++	
++	/* Enable injection mode for NetHunter */
++	if (info->flags & IEEE80211_TX_CTL_INJECTED) {
++		fi->rtscts_rate = rates[0].idx;
++		fi->flags &= ~ATH9K_TXDESC_RTSENA;
++		fi->flags |= ATH9K_TXDESC_NOACK;
++	}
+ 	fi->framelen = framelen;
+ 	fi->tx_power = MAX_RATE_POWER;
+ 
+--- a/drivers/net/wireless/realtek/rtl8187/dev.c
++++ b/drivers/net/wireless/realtek/rtl8187/dev.c
+@@ -1543,6 +1543,9 @@ static const struct usb_device_id rtl8187_table[] = {
+ 	{USB_DEVICE(0x0bda, 0x8189), .driver_info = DEVICE_RTL8187B},
+ 	{USB_DEVICE(0x0bda, 0x8197), .driver_info = DEVICE_RTL8187B},
+ 	{USB_DEVICE(0x0bda, 0x8198), .driver_info = DEVICE_RTL8187B},
++	/* NetHunter supported devices */
++	{USB_DEVICE(0x0bda, 0x8187), .driver_info = DEVICE_RTL8187},
++	{USB_DEVICE(0x0bda, 0x8189), .driver_info = DEVICE_RTL8187B},
+ 	/* Surecom */
+ 	{USB_DEVICE(0x0769, 0x11F2), .driver_info = DEVICE_RTL8187},
+ 	{USB_DEVICE(0x0769, 0x11F1), .driver_info = DEVICE_RTL8187},
+--- a/net/mac80211/iface.c
++++ b/net/mac80211/iface.c
+@@ -1405,6 +1405,12 @@ static void ieee80211_setup_sdata(struct ieee80211_sub_if_data *sdata,
+ 	case NL80211_IFTYPE_MONITOR:
+ 		sdata->dev->type = ARPHRD_IEEE80211_RADIOTAP;
+ 		sdata->dev->netdev_ops = &ieee80211_monitorif_ops;
++		/* Enable monitor mode capabilities for NetHunter */
++		sdata->u.mntr.flags |= MONITOR_FLAG_CONTROL;
++		sdata->u.mntr.flags |= MONITOR_FLAG_OTHER_BSS;
++		sdata->u.mntr.flags |= MONITOR_FLAG_COOK_FRAMES;
++		sdata->u.mntr.flags |= MONITOR_FLAG_ACTIVE;
++		sdata->u.mntr.flags |= MONITOR_FLAG_FCSFAIL;
+ 		sdata->dev->flags |= IFF_ALLMULTI;
+ 		break;
+ 	case NL80211_IFTYPE_WDS:
